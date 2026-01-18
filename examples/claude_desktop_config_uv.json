@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "pipeline": {
+      "command": "uv",
+      "args": ["--directory", "/home/solidity/mcp-pipeline", "run", "python", "server.py"],
+      "env": {}
+    }
+  }
+}

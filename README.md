@@ -1,304 +1,292 @@
-# Summarize Memory MCP Server
+# MCP Pipeline Server
 
-An MCP (Model Context Protocol) server that implements summarization memory with **Milvus vector database** storage. It uses Ollama for generating summaries and embeddings, enabling semantic retrieval of relevant past conversations.
+An MCP (Model Context Protocol) server that chains multiple downstream MCP servers together, allowing you to create pipelines where the output of one tool becomes the input to another. For example you can get the output of claude to be summarized by llama3.1:8b, and the nahve that summarize persisted into RAG.
 
-The goal is to offload as much of the memory storage and processing from your primary agent to lightweight, free to use ones.
+Claude canl ater on retrieve this with near equivalent accuacy, ant no extra token quots.
 
+Heavy WIP stil..
 
+Built with [FastMCP](https://gofastmcp.com/).
 
 ## Features
 
-- **Automatic Summarization**: Messages are automatically summarized when added using Ollama
-- **Incremental Updates**: New messages update the existing summary rather than regenerating from scratch
-- **Automatic Context Chunking**: Large conversations are automatically split into chunks that fit within the model's context limit
-- **Vector Database Storage**: Summaries are persisted to Milvus for semantic search and retrieval
-- **Semantic Search**: Find past conversations by meaning, not just keywords
-- **Maximum Marginal Relevance (MMR)**: Get diverse search results with MMR support
-- **Configurable**: Supports custom Ollama endpoints, models, embedding models, and context limits
-
-## Prerequisites
-
-- Python 3.10+
-- Ollama running locally (or accessible via network)
-- Ollama models installed:
-  - Summarization model (default: `llama3.1:8b`)
-  - Embedding model (default: `mxbai-embed-large`)
+- **Pipeline Execution**: Chain multiple MCP tool calls together
+- **Auto Pipeline**: Let an LLM automatically construct pipelines from natural language
+- **Variable Interpolation**: Use `$prev_output` or `$<step_id>_output` to reference previous results
+- **Multiple Transports**: Connect to downstream servers via stdio, HTTP, or in-memory
+- **Error Handling**: Configurable stop-on-error behavior
+- **Server Discovery**: List downstream servers and their available tools
 
 ## Installation
 
 ```bash
-cd summarize-memory-mcp
-pip install -e .
+cd /home/solidity/mcp-pipeline
+
+# Create and activate virtual environment
+uv venv
+source .venv/bin/activate
+
+# Install dependencies
+uv pip install -r requirements.txt
 ```
 
-Or install dependencies directly:
+Or install as a project:
 
 ```bash
-pip install mcp httpx langchain-milvus langchain-ollama langchain-core
+cd /home/solidity/mcp-pipeline
+uv venv
+source .venv/bin/activate
+uv pip install -e .
+```
+
+## Configuration
+
+Edit `config.py` to configure your downstream MCP servers and planner:
+
+```python
+# Planner configuration (for auto_pipeline)
+PLANNER_SERVER = "ollama"      # Must match a key in SERVERS
+PLANNER_MODEL = "llama3.1:8b"  # Model to use for planning
+
+SERVERS = {
+    # Python script (stdio transport)
+    "rag": "path/to/rag_server.py",
+
+    # Command-based server
+    "ollama": {
+        "command": "python",
+        "args": ["-m", "ollama_mcp_server"]
+    },
+
+    # HTTP server
+    "weather": "https://weather-api.example.com/mcp",
+
+    # NPX package
+    "filesystem": {
+        "command": "npx",
+        "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+    },
+}
 ```
 
 ## Usage
 
 ### Running the Server
 
-**Stdio transport (default):**
 ```bash
+cd /home/solidity/mcp-pipeline
+source .venv/bin/activate
 python server.py
 ```
 
-**HTTP/SSE transport (for multi-agent access):**
-```bash
-# Install HTTP dependencies first
-pip install "summarize-memory-mcp[http]"
-# Or manually: pip install starlette uvicorn sse-starlette
-
-# Run with HTTP transport
-python server.py --transport http --host 0.0.0.0 --port 8765
-```
-
-### Transport Options
-
-The server supports two transport modes:
-
-| Transport | Use Case | Multiple Agents |
-|-----------|----------|-----------------|
-| `stdio` | Single agent, Claude Desktop | No |
-| `http` | Multiple agents sharing same DB | Yes |
-
-**HTTP/SSE Endpoints:**
-- `GET /sse` - SSE connection endpoint
-- `POST /messages/` - Message posting endpoint
-- `GET /health` - Health check
-
-### Environment Variables
-
-| Variable                 | Default                         | Description                                    |
-| ------------------------ | ------------------------------- | ---------------------------------------------- |
-| `MEMORY_DB_PATH`         | `~/.summarize_memory/memory.db` | Path to the Milvus database                    |
-| `MEMORY_EMBEDDING_MODEL` | `qwen3-embedding:4b`            | Ollama embedding model to use                  |
-| `MEMORY_MODEL`           | `llama3.1:8b`                   | Ollama model for summarization                 |
-| `MEMORY_OLLAMA_URL`      | `http://localhost:11434`        | Ollama API URL                                 |
-| `MEMORY_CONTEXT_LIMIT`   | (auto-detected)                 | Override context token limit for summarization |
-| `MEMORY_TRANSPORT`       | `stdio`                         | Transport type: `stdio` or `http`              |
-| `MEMORY_HTTP_HOST`       | `127.0.0.1`                     | HTTP server bind address                       |
-| `MEMORY_HTTP_PORT`       | `8765`                          | HTTP server port                               |
-
-Example startup with HTTP transport:
+Or as a module:
 
 ```bash
-MEMORY_TRANSPORT=http MEMORY_HTTP_PORT=8765 python server.py
+source .venv/bin/activate
+python -m mcp_pipeline
 ```
 
-### Claude Desktop Configuration (Stdio)
+### Available Tools
 
-For single-agent use with Claude Desktop (`~/.config/claude/claude_desktop_config.json`):
+The pipeline server exposes these tools:
+
+#### `pipeline`
+
+Execute a pipeline of chained tool calls.
+
+```json
+{
+  "steps": [
+    {
+      "id": "search",
+      "server": "rag",
+      "tool": "similarity_search",
+      "arguments": { "query": "how to process data" }
+    },
+    {
+      "id": "summarize",
+      "server": "ollama",
+      "tool": "ollama_generate",
+      "arguments": { "prompt": "Summarize this: $search_output" }
+    }
+  ],
+  "stop_on_error": true
+}
+```
+
+#### `list_servers`
+
+List all configured downstream servers.
+
+#### `list_server_tools`
+
+List available tools on a specific downstream server.
+
+```json
+{ "server": "rag" }
+```
+
+#### `call_single`
+
+Call a single tool on a downstream server (useful for testing).
+
+```json
+{
+  "server": "rag",
+  "tool": "similarity_search",
+  "arguments": { "query": "test" }
+}
+```
+
+#### `auto_pipeline`
+
+**The magic tool!** Automatically construct and execute a pipeline using an LLM.
+
+Just describe what you want in natural language:
+
+```json
+{
+  "task": "Search for how errors are handled and summarize the findings",
+  "model": "llama3.1:8b",
+  "execute": true
+}
+```
+
+The pipeline server will:
+
+1. Gather all available servers and their tools
+2. Ask the LLM (via the configured planner server) to design a pipeline
+3. Parse the LLM's response into pipeline steps
+4. Execute the pipeline (if `execute: true`)
+
+Set `execute: false` to just see the planned pipeline without running it.
+
+#### `get_capabilities`
+
+Get a summary of all available servers and their tools. Useful for understanding what the pipeline can do.
+
+## Variable Interpolation
+
+In pipeline step arguments, you can reference outputs from previous steps:
+
+- `$prev_output` - The output from the immediately previous step
+- `$<step_id>_output` - The output from a specific step by its ID
+
+Examples:
+
+```json
+{
+  "steps": [
+    { "id": "step1", "server": "a", "tool": "get_data", "arguments": {} },
+    {
+      "id": "step2",
+      "server": "b",
+      "tool": "process",
+      "arguments": { "data": "$step1_output" }
+    },
+    {
+      "id": "step3",
+      "server": "c",
+      "tool": "format",
+      "arguments": { "input": "$prev_output" }
+    }
+  ]
+}
+```
+
+## Claude Desktop Integration
+
+Add to your Claude Desktop config (`~/.config/claude-code/settings.json` or similar):
 
 ```json
 {
   "mcpServers": {
-    "summarize-memory": {
-      "command": "python",
-      "args": ["/path/to/server.py"],
-      "env": {
-        "MEMORY_MODEL": "llama3.1:8b",
-        "MEMORY_CONTEXT_LIMIT": "10000",
-        "MEMORY_EMBEDDING_MODEL": "qwen3-embedding:4b",
-        "MEMORY_DB_PATH": "/path/to/memory.db"
+    "pipeline": {
+      "command": "/home/solidity/mcp-pipeline/.venv/bin/python",
+      "args": ["/home/solidity/mcp-pipeline/server.py"]
+    }
+  }
+}
+```
+
+Or use `uv run`:
+
+```json
+{
+  "mcpServers": {
+    "pipeline": {
+      "command": "uv",
+      "args": [
+        "--directory",
+        "/home/solidity/mcp-pipeline",
+        "run",
+        "python",
+        "server.py"
+      ]
+    }
+  }
+}
+```
+
+## Programmatic Usage
+
+```python
+from server import create_pipeline_server
+
+# Create with pre-configured servers
+server = create_pipeline_server({
+    "rag": "rag_server.py",
+    "llm": {"command": "python", "args": ["-m", "llm_server"]}
+})
+
+# Or add servers dynamically
+server.add_server_script("rag", "rag_server.py")
+server.add_server_url("api", "https://api.example.com/mcp")
+server.add_server_command("tool", "npx", ["-y", "some-mcp-tool"])
+
+# Run the server
+server.run()
+```
+
+## Quick Start
+
+```bash
+cd /home/solidity/mcp-pipeline
+uv venv
+source .venv/bin/activate
+uv pip install -r requirements.txt
+
+# Edit config.py to add your downstream servers, then:
+python server.py
+```
+
+## Example Pipeline
+
+Here's a real-world example that searches a codebase and summarizes the results:
+
+```json
+{
+  "steps": [
+    {
+      "id": "search",
+      "server": "rag",
+      "tool": "similarity_search",
+      "arguments": {
+        "query": "how are bets processed",
+        "top_k": 5
+      }
+    },
+    {
+      "id": "analyze",
+      "server": "ollama",
+      "tool": "ollama_generate",
+      "arguments": {
+        "prompt": "Based on these code snippets, explain how bets are processed:\n\n$search_output",
+        "model": "llama3.1:8b"
       }
     }
-  }
+  ]
 }
-```
-
-### Multi-Agent Configuration (HTTP/SSE)
-
-For multiple agents sharing the same memory database:
-
-**1. Start the server in HTTP mode:**
-```bash
-python server.py --transport http --host 0.0.0.0 --port 8765
-```
-
-**2. Configure clients to connect via SSE:**
-
-Claude Desktop / Claude Code config:
-```json
-{
-  "mcpServers": {
-    "summarize-memory": {
-      "url": "http://localhost:8765/sse"
-    }
-  }
-}
-```
-
-Or with environment variables for other MCP clients:
-```bash
-export MCP_SERVER_URL="http://localhost:8765/sse"
-```
-
-**3. Multiple agents can now connect simultaneously:**
-- All agents share the same vector database
-- Each agent gets its own session memory state
-- Summaries saved by one agent are searchable by all others
-
-## Available Tools
-
-### Session Memory Tools
-
-| Tool               | Description                                      |
-| ------------------ | ------------------------------------------------ |
-| `add_message`      | Add a single message to memory (auto-summarizes) |
-| `add_messages`     | Add multiple messages at once (auto-summarizes)  |
-| `get_summary`      | Get the current conversation summary             |
-| `get_memory_state` | Get full memory state (messages + summary)       |
-| `clear_memory`     | Clear session memory (preserves vector database) |
-| `summarize_now`    | Force immediate re-summarization                 |
-| `new_conversation` | Start a new conversation session                 |
-
-### Vector Database Tools
-
-| Tool                   | Description                                                    |
-| ---------------------- | -------------------------------------------------------------- |
-| `save_to_vector_db`    | Persist current summary to vector database with optional tags  |
-| `search_memories`      | Semantic search of past conversation summaries                 |
-| `get_recent_memories`  | Retrieve the most recent stored summaries                      |
-| `get_relevant_context` | Get contextually relevant past conversations for current topic |
-
-### Configuration Tools
-
-| Tool                | Description                                                |
-| ------------------- | ---------------------------------------------------------- |
-| `configure`         | Update Ollama URL, summarization model, or embedding model |
-| `get_database_info` | Get vector database configuration and status               |
-
-## Example Usage
-
-```python
-# Add messages to build context
-add_message(role="system", content="You are a helpful coding assistant.")
-add_message(role="user", content="How do I create a Python class?")
-add_message(role="assistant", content="Here's how to create a class...")
-
-# Get the current summary
-get_summary()
-
-# Save to vector database with tags
-save_to_vector_db(tags=["python", "classes", "tutorial"])
-
-# Start a new conversation (auto-saves previous to vector DB)
-new_conversation()
-
-# Later, search for relevant past conversations
-search_memories(query="Python object-oriented programming", top_k=5)
-
-# Or get context for a specific topic
-get_relevant_context(current_topic="inheritance in Python")
-```
-
-## Storage
-
-### Vector Database
-
-Memory summaries are stored in a Milvus Lite database at:
-
-- Default: `~/.summarize_memory/memory.db`
-- Configurable via `MEMORY_DB_PATH` environment variable
-
-Each stored summary includes metadata:
-
-- `conversation_id`: Unique identifier for the conversation
-- `timestamp`: When the summary was saved
-- `tags`: User-provided categorization tags
-- `message_count`: Number of messages in the conversation
-
-### Session Memory
-
-Current session state (not persisted automatically):
-
-```json
-{
-  "messages": [
-    { "role": "user", "content": "...", "timestamp": "..." },
-    { "role": "assistant", "content": "...", "timestamp": "..." }
-  ],
-  "summary": "A summary of the conversation...",
-  "last_updated": "2024-01-18T12:00:00",
-  "conversation_id": "uuid-string"
-}
-```
-
-## Configuration
-
-Configure the Ollama backend using the `configure` tool:
-
-```python
-configure(
-    ollama_url="http://localhost:11434",
-    model="llama3.1:8b",
-    embedding_model="mxbai-embed-large",
-    context_limit=40000  # Optional: override model's default context limit
-)
-```
-
-### Context Limits
-
-The server automatically handles conversations that exceed the model's context limit by chunking them into smaller pieces and summarizing incrementally. Built-in context limits are provided for common models:
-
-| Model Family       | Context Limit (tokens) |
-| ------------------ | ---------------------- |
-| llama3.1, llama3.2 | 120,000                |
-| qwen3              | 40,000                 |
-| mistral, mixtral   | 30,000                 |
-| qwen2, qwen2.5     | 30,000                 |
-| deepseek-coder     | 15,000                 |
-| gemma, gemma2      | 7,500                  |
-| llama2, phi3:mini  | 3,500                  |
-
-For unknown models, a conservative default of 3,500 tokens is used. You can override this with the `context_limit` parameter in `configure`.
-
-## Testing
-
-Run the test suite:
-
-```bash
-python test_server.py
-```
-
-Tests cover:
-
-- Module imports
-- Embeddings generation
-- Vector database operations (save, search, recent retrieval)
-- Ollama summarization
-
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                    MCP Server                           │
-│                  (summarize-memory)                     │
-├─────────────────────────────────────────────────────────┤
-│  Session Memory       │        Vector Storage           │
-│  ┌─────────────────┐  │  ┌─────────────────────────────┐│
-│  │ messages[]      │  │  │ Milvus Vector Database     ││
-│  │ summary         │──┼──│ - Semantic embeddings      ││
-│  │ conversation_id │  │  │ - Similarity search        ││
-│  └─────────────────┘  │  │ - MMR diversity            ││
-│                       │  └─────────────────────────────┘│
-├───────────────────────┴─────────────────────────────────┤
-│                     Ollama Integration                   │
-│  ┌─────────────────────────────────────────────────────┐│
-│  │ Summarizer (with automatic context chunking)        ││
-│  │ - Estimates token count                             ││
-│  │ - Chunks large conversations                        ││
-│  │ - Incrementally builds rolling summary              ││
-│  └─────────────────────────────────────────────────────┘│
-│  ┌─────────────────┐    ┌─────────────────────────────┐ │
-│  │ LLM Model       │    │ Embeddings                  │ │
-│  │ (llama3.1:8b)   │    │ (mxbai-embed-large)         │ │
-│  └─────────────────┘    └─────────────────────────────┘ │
-└─────────────────────────────────────────────────────────┘
 ```
 
 ## License
