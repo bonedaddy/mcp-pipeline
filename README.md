@@ -2,6 +2,10 @@
 
 An MCP (Model Context Protocol) server that implements summarization memory with **Milvus vector database** storage. It uses Ollama for generating summaries and embeddings, enabling semantic retrieval of relevant past conversations.
 
+The goal is to offload as much of the memory storage and processing from your primary agent to lightweight, free to use ones.
+
+
+
 ## Features
 
 - **Automatic Summarization**: Messages are automatically summarized when added using Ollama
